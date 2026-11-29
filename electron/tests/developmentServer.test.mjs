@@ -239,7 +239,9 @@ test('real Windows Electron is visible on its first show through the development
   fs.writeFileSync(path.join(root, 'electron', 'package.json'), JSON.stringify({ type: 'module', main: 'main.cjs' }))
   fs.writeFileSync(path.join(root, 'electron', 'main.cjs'), `
     const { app, BrowserWindow } = require('electron')
-    app.setPath('userData', require('node:path').join(__dirname, 'profile'))
+    // Like the production default (<project>/.electron-user-data), keep the
+    // locked profile outside the Vite root so the watcher never opens it.
+    app.setPath('userData', require('node:path').join(__dirname, '..', '.electron-user-data'))
     process.on('message', message => { if (message === 'amadeus-dev-quit') app.quit() })
     process.once('disconnect', () => app.quit())
     app.whenReady().then(async () => {

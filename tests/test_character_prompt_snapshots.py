@@ -19,6 +19,7 @@ import asyncio
 from contextlib import ExitStack
 import itertools
 import json
+import os
 from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
@@ -77,7 +78,11 @@ def _capture_prompts(character_id: str = "kurisu", override: str = "", startup_f
         # Windows creates a private socketpair for the event loop. Initialize
         # it before denying connections; all production I/O remains guarded.
         runner.get_loop()
-        stack.enter_context(patch.dict("os.environ", capture_env, clear=True))
+        # SYSTEMROOT is OS process state, not configuration: without it,
+        # OpenSSL 3.5 on Windows cannot seed its RNG and every SSLContext fails.
+        # Keep only it; the shared child allowlist would leak real user paths.
+        platform_env = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if "SYSTEMROOT" in os.environ else {}
+        stack.enter_context(patch.dict("os.environ", capture_env | platform_env, clear=True))
         stack.enter_context(patch.object(environment, "load_project_environment",
                                         return_value=settings_reader))
         stack.enter_context(patch.dict(sys.modules, {"tts.pipeline": language}))
