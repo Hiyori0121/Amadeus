@@ -275,10 +275,14 @@ characters = ["*.toml"]
 "server.extensions" = ["*.json"]
 
 # ---------------------------------------------------------------------------
-# Tool configuration below is declared but NOT yet enforced: neither ruff nor
-# mypy is installed, and nothing runs them automatically. It is written down
-# now so that adopting either is a decision about running a command, not a
-# decision about what the rules should be.
+# Enforcement status of the tool configuration below:
+#
+# - ruff is enforced. It is pinned in the `dev` extra, and the Python Linux,
+#   macOS and Windows workflows (.github/workflows/python-{linux,macos,windows}.yml)
+#   run `ruff check .` on every pull request and every push to main.
+# - mypy is declared but NOT enforced: no dependency list includes it and no
+#   workflow runs it. Its config is written down so that adopting it is a
+#   decision about running a command, not about what the rules should be.
 #
 # A config file on its own checks nothing. A stale external project demonstrates
 # the failure mode: biome.json and tsconfig.json may both be present, but with no
