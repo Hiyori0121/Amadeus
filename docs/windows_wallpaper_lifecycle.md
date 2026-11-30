@@ -371,6 +371,29 @@ platform behavior. It does not capture microphone audio or make model calls.
 The ASR contract tests exercise continuous and timed sessions using synthetic
 utterances; hardware microphone quality remains a manual acceptance check.
 
+### Slice layering
+
+The Slice is a top-level window that `wallpaper/windows_desktop_layer.py`
+places directly above the wallpaper host, below every app window. Electron runs
+it as a `--watch` helper that reconciles once a second; each placement logs
+`[electron-slice] desktop placement: <mode>`. A line every second means the
+helper re-orders the window on every tick.
+
+To check layering live, start wallpaper mode with
+`npm run electron:dev -- --wallpaper` from `electron/`, then run:
+
+```powershell
+.venv\Scripts\python.exe tools\probes\verify_slice_layering.py
+```
+
+It opens a test window over the Slice and reports RED when the Slice rises
+above it. The helper runs the `windows_desktop_layer.py` under the launching
+checkout's root, so live-test a worktree's helper change by launching from that
+worktree (a new worktree lacks the git-ignored `.env` and wallpaper images) or
+by applying it to the launching checkout. After editing the script, stop the
+`windows_desktop_layer.py --watch` process: Electron restarts it about 750 ms
+later with the file now on disk, so Electron itself needs no restart.
+
 ## Host loss and compatibility
 
 An unexpected native helper exit (including Lively loss reported by the helper)
