@@ -42,7 +42,7 @@ function AmadeusApp() {
     closeWallpaper: async () => { await window.amadeus?.closeElectronSlice() },
     onError: error => console.error('[projection]', error),
   }))
-  const { renderActive, wallpaperActive, renderAssetUrl } = useSyncExternalStore(
+  const { renderActive, wallpaperActive, wallpaperStarting, renderAssetUrl } = useSyncExternalStore(
     projections.subscribe, projections.getSnapshot, projections.getSnapshot,
   )
 
@@ -105,7 +105,10 @@ function AmadeusApp() {
     if (desktopProjection) return
     const unsubReady = subscribe('wallpaper.ready', projections.ready)
     const unsubExited = subscribe('wallpaper.exited', projections.exited)
-    return () => { unsubReady(); unsubExited() }
+    // A backend restart or crash ends the Host's wallpaper, but the closing
+    // socket never carries its wallpaper.exited; Electron reports the exit.
+    const unsubBackendExited = window.amadeus?.onBackendExited(projections.exited)
+    return () => { unsubReady(); unsubExited(); unsubBackendExited?.() }
   }, [desktopProjection, subscribe, projections])
 
   const autoStartWallpaper = searchParams.get('wallpaper') === '1'
@@ -234,7 +237,7 @@ function AmadeusApp() {
       <div className="flex h-full">
         <Sidebar
           page={page} onNavigate={handleNavigate}
-          wallpaperActive={wallpaperActive} onToggleWallpaper={handleToggleWallpaper}
+          wallpaperActive={wallpaperActive} wallpaperStarting={wallpaperStarting} onToggleWallpaper={handleToggleWallpaper}
         />
         <div className="desktop-main-content flex-1 flex flex-col min-w-0">
           {page === 'chat' && <ChatPage send={send} subscribe={subscribe} connected={connected}

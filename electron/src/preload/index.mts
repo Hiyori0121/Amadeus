@@ -19,6 +19,11 @@ contextBridge.exposeInMainWorld('amadeus', {
     authScheme: string
   } | null> => ipcRenderer.invoke('get-backend-connection'),
   restartBackend: (): Promise<boolean> => ipcRenderer.invoke('restart-backend'),
+  onBackendExited: (listener: () => void): (() => void) => {
+    const handler = () => listener()
+    ipcRenderer.on('backend.exited', handler)
+    return () => ipcRenderer.removeListener('backend.exited', handler)
+  },
   getBackendStartupFailure: (): Promise<BackendStartupFailure | null> => ipcRenderer.invoke('backend-startup.failure'),
   recoverCharacterStartup: (): Promise<{ ok: boolean; saved?: boolean; error?: string; settings?: Record<string, unknown>; failure?: BackendStartupFailure | null }> => ipcRenderer.invoke('backend-startup.recover-character'),
   getDesktopSettings: (): Promise<Record<string, unknown> | null> => ipcRenderer.invoke('desktop-settings.get'),

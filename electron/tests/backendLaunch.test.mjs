@@ -27,7 +27,7 @@ function fixture(t, overrides = {}) {
     BACKEND_CLEANUP_STATE: file, BACKEND_INSTANCE_NONCE: 'synthetic-launch-nonce',
     PROJECT_ROOT: root, BACKEND_WS: 'ws://fixture', BACKEND_PORT: 12345, BACKEND_TOKEN: 'synthetic-token',
     scheduledExtensionUpdates: true, EXTENSIONS_ENV: 'AMADEUS_EXTENSION_LAUNCH',
-    applicationLifecycle: {isQuitting: false}, app: {isPackaged: false}, devServer: null,
+    applicationLifecycle: {isQuitting: false}, app: {isPackaged: false}, devServer: null, mainWindow: null,
     backendHealthStatus: async () => 'absent', getPythonCommand: () => 'python',
     resolveBackendProjectRoot: async () => root,
     bundledDictionaryEnvironment: () => ({}), defaultMpsFallbackEnvironment: () => ({}),
@@ -41,8 +41,9 @@ function fixture(t, overrides = {}) {
     console: {log() {}, warn() {}, error() {}},
     process: {platform: 'win32', env: {AMADEUS_BACKEND_CLEANUP_LAUNCH: 'inherited-untrusted-value'}},
     spawn: (command, args, options) => {
-      calls.spawn.push({command, args, options})
-      return Object.assign(new EventEmitter(), {pid: 12345, exitCode: null, signalCode: null})
+      const proc = Object.assign(new EventEmitter(), {pid: 12345, exitCode: null, signalCode: null})
+      calls.spawn.push({command, args, options, proc})
+      return proc
     },
     waitForBackendReady: async () => {calls.ready++},
     ...overrides,
@@ -132,4 +133,14 @@ for (const platform of ['linux', 'darwin']) test(`${platform} startup does not p
   assert.equal(f.calls.applied, 1)
   assert.equal(f.calls.warnings.length, 0)
   assert.equal(fs.existsSync(f.file), false)
+})
+
+test('a backend exit tells the console, because the dead Host cannot report its own wallpaper exit', async t => {
+  const sent = []
+  const f = fixture(t, {mainWindow: {isDestroyed: () => false, webContents: {send: channel => sent.push(channel)}}})
+  await f.launchBackend()
+  assert.deepEqual(sent, [])
+  f.calls.spawn[0].proc.emit('exit', 0)
+  assert.deepEqual(sent, ['backend.exited'])
+  assert.equal(f.state().backendOwned, false)
 })

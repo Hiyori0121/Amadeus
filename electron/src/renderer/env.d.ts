@@ -38,6 +38,7 @@ export declare global {
       authScheme: string
     } | null>
     restartBackend: () => Promise<boolean>
+    onBackendExited: (listener: () => void) => () => void
     getBackendStartupFailure: () => Promise<BackendStartupFailure | null>
     recoverCharacterStartup: () => Promise<{ ok: boolean; saved?: boolean; error?: string; settings?: Record<string, unknown>; failure?: BackendStartupFailure | null }>
     getDesktopSettings: () => Promise<Record<string, unknown> | null>

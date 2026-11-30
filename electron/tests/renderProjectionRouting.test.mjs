@@ -47,7 +47,7 @@ for (const ready of [false, true]) {
     assert.deepEqual(app.calls, ['wallpaper.start', 'wallpaper.stop'])
     assert.equal(app.native(), false, 'superseded automatic start never mounts a native window')
     stop.resolve(true); await render
-    assert.deepEqual(app.state(), { renderActive: true, wallpaperActive: false, renderAssetUrl: 'render.html' })
+    assert.deepEqual(app.state(), { renderActive: true, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: 'render.html' })
     assert.equal(app.host(), false)
     assert.equal(app.native(), false)
   })
@@ -111,7 +111,7 @@ test('Render close while start is pending cleans up the completed start', async 
   const first = app.toggle('render'); await flush()
   const close = app.toggle('render')
   start.resolve({ url: 'old.html' }); await Promise.all([first, close])
-  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: false, renderAssetUrl: '' })
+  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' })
   assert.deepEqual(app.calls, ['render.start', 'render.stop'])
 })
 
@@ -288,7 +288,7 @@ test('Render button shows on while loading; clicking it once settles off without
   const clicked = app.toggle('render')
   assert.equal(app.state().renderActive, false)
   start.resolve({ url: 'cancelled.html' }); await Promise.all([opening, clicked])
-  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: false, renderAssetUrl: '' })
+  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' })
   assert.deepEqual(app.calls, ['render.start', 'render.stop'])
 })
 
@@ -296,9 +296,9 @@ test('Wallpaper to Render shows only Render selected; clicking Wallpaper once se
   const stop = deferred(), app = desktop({ stops: [stop.promise] })
   await app.start('wallpaper')
   const switching = app.toggle('render'); await flush()
-  assert.deepEqual(app.state(), { renderActive: true, wallpaperActive: false, renderAssetUrl: '' })
+  assert.deepEqual(app.state(), { renderActive: true, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' })
   const clicked = app.toggle('wallpaper')
-  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: true, renderAssetUrl: '' })
+  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: true, wallpaperStarting: false, renderAssetUrl: '' })
   stop.resolve(true); await Promise.all([switching, clicked])
   assert.equal(app.state().wallpaperActive, true)
   assert.equal(app.native(), true)
@@ -314,6 +314,70 @@ test('failed stop restores the running Wallpaper button after the pending off ch
   stop.resolve(false); await rejected
   assert.equal(app.state().wallpaperActive, true)
   assert.equal(app.host(), true)
+})
+
+test('Wallpaper reads as starting until its slow desktop mount settles, and again after each restart', async () => {
+  const phase = app => ({ on: app.state().wallpaperActive, starting: app.state().wallpaperStarting })
+  const firstMount = deferred(), secondMount = deferred()
+  const app = desktop({ mounts: [firstMount.promise, secondMount.promise] })
+  const opening = app.toggle('wallpaper')
+  assert.deepEqual(phase(app), { on: true, starting: true }, 'the click is acknowledged as starting at once')
+  await flush()
+  assert.deepEqual(app.calls, ['wallpaper.start', 'native.open'])
+  assert.deepEqual(phase(app), { on: true, starting: true }, 'a started Host is not yet a mounted desktop')
+  firstMount.resolve(); await opening
+  assert.deepEqual(phase(app), { on: true, starting: false })
+  app.exited(); await flush()
+  assert.deepEqual(phase(app), { on: false, starting: false })
+  const reopening = app.toggle('wallpaper'); await flush()
+  assert.deepEqual(phase(app), { on: true, starting: true }, 'an external exit does not leave a stale running mark')
+  secondMount.resolve(); await reopening
+  await app.toggle('wallpaper')
+  const restarting = app.toggle('wallpaper')
+  assert.deepEqual(phase(app), { on: true, starting: true }, 'an explicit stop does not leave a stale running mark')
+  await restarting
+  assert.deepEqual(phase(app), { on: true, starting: false })
+})
+
+test('a failed Wallpaper start leaves neither a running nor a starting mark', async () => {
+  const app = desktop({ starts: [{ status: 'error', error: 'unavailable' }] })
+  await assert.rejects(app.toggle('wallpaper'), /unavailable/)
+  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' })
+})
+
+// Runs the production App effect that feeds Host wallpaper lifecycle events to the controller.
+function mountAppWallpaperLifecycle(projections) {
+  const file = '../src/renderer/App.tsx'
+  const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8')
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+  let effect
+  const visit = node => {
+    if (ts.isCallExpression(node) && node.expression.getText(ast) === 'useEffect' && node.arguments[0].getText(ast).includes("'wallpaper.exited'")) effect = node.arguments[0].getText(ast)
+    ts.forEachChild(node, visit)
+  }
+  visit(ast)
+  assert.ok(effect, 'App subscribes to wallpaper lifecycle events')
+  const events = {}, electron = {}
+  const subscribe = (method, listener) => { events[method] = listener; return () => { delete events[method] } }
+  const window = { amadeus: { onBackendExited: listener => { electron.backendExited = listener; return () => { delete electron.backendExited } } } }
+  const compiled = ts.transpileModule(`return (${effect})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const unmount = new Function('desktopProjection', 'subscribe', 'projections', 'window', compiled)(false, subscribe, projections, window)()
+  return { events, electron, unmount }
+}
+
+test('a backend restart clears the Wallpaper running mark even though its socket never delivers wallpaper.exited', async () => {
+  const app = desktop()
+  const lifecycle = mountAppWallpaperLifecycle(app)
+  await app.toggle('wallpaper')
+  assert.deepEqual([app.state().wallpaperActive, app.state().wallpaperStarting], [true, false])
+  lifecycle.electron.backendExited(); await flush()
+  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' })
+  assert.equal(app.native(), false, 'the orphaned desktop surface is closed')
+  await app.toggle('wallpaper')
+  assert.equal(app.state().wallpaperActive, true, 'the next click starts Wallpaper on the new backend')
+  assert.deepEqual(app.calls.filter(call => call === 'wallpaper.start').length, 2)
+  lifecycle.unmount()
+  assert.deepEqual([Object.keys(lifecycle.events), Object.keys(lifecycle.electron)], [[], []])
 })
 
 // Evaluates the named App props of a component from the production JSX against a projection snapshot.
@@ -341,7 +405,7 @@ test('production App gives the chat render toggle the pending intent but mounts 
   assert.deepEqual(appProjectionProps('ChatPage', app.state(), names), { renderRequested: true, renderActive: false, renderAssetUrl: '' })
   start.resolve({ url: 'render.html' }); await opening
   assert.deepEqual(appProjectionProps('ChatPage', app.state(), names), { renderRequested: true, renderActive: true, renderAssetUrl: 'render.html' })
-  assert.deepEqual(Object.keys(appProjectionProps('Sidebar', app.state())), ['wallpaperActive'], 'the sidebar no longer carries Render')
+  assert.deepEqual(Object.keys(appProjectionProps('Sidebar', app.state())), ['wallpaperActive', 'wallpaperStarting'], 'the sidebar no longer carries Render')
 })
 
 test('Backend Stop Wallpaper stops a Host that survived a renderer reload without starting it first', async () => {
@@ -357,7 +421,7 @@ test('stopping an untracked Wallpaper reports failure and preserves an active Re
   const app = desktop({ existingHost: true, stops: [false] })
   await app.start('render')
   await assert.rejects(app.stop('wallpaper'), /could not be stopped/)
-  assert.deepEqual(app.state(), { renderActive: true, wallpaperActive: false, renderAssetUrl: 'render.html' })
+  assert.deepEqual(app.state(), { renderActive: true, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: 'render.html' })
   assert.equal(app.host(), true)
   await app.stop('wallpaper')
   assert.equal(app.host(), false)
@@ -386,7 +450,7 @@ test('an explicit Wallpaper stop preserves a pending Render choice', async () =>
   await app.start('wallpaper')
   const render = app.toggle('render'); await flush()
   const explicitStop = app.stop('wallpaper')
-  assert.deepEqual(app.state(), { renderActive: true, wallpaperActive: false, renderAssetUrl: '' })
+  assert.deepEqual(app.state(), { renderActive: true, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' })
   stop.resolve(true); await Promise.all([render, explicitStop])
   assert.equal(app.state().renderActive, true)
   assert.equal(app.state().renderAssetUrl, 'render.html')

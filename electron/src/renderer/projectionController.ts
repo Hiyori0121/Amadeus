@@ -14,17 +14,21 @@ export function createProjectionController(actions: {
   let wanted: Mode = null
   let url = ''
   let wallpaper: Result = {}
+  // The desktop mount can take minutes (first use installs Lively), so "on"
+  // has two phases the console must tell apart: starting and running.
+  let wallpaperOpened = false
   let revision = 0
   let operation: 'start-wallpaper' | 'stop-wallpaper' | null = null
   let tail: Promise<unknown> = Promise.resolve()
   const listeners = new Set<() => void>()
-  let snapshot = { renderActive: false, wallpaperActive: false, renderAssetUrl: '' }
+  let snapshot = { renderActive: false, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' }
   const publish = () => {
     snapshot = {
       // Toggle presentation and toggle() must use the same intent. The URL
       // separately gates the actual embedded surface while a start is pending.
       renderActive: wanted === 'render',
       wallpaperActive: wanted === 'wallpaper',
+      wallpaperStarting: wanted === 'wallpaper' && !wallpaperOpened,
       renderAssetUrl: active === 'render' && wanted === 'render' ? url : '',
     }
     listeners.forEach(listener => listener())
@@ -53,6 +57,7 @@ export function createProjectionController(actions: {
           if (mode === 'wallpaper') {
             operation = 'stop-wallpaper'
             if (!await actions.stopWallpaper()) throw new Error('Wallpaper could not be stopped.')
+            wallpaperOpened = false
           } else {
             // Removing the iframe ends this projection even when the transport
             // is unavailable. It does not change the shared expression route.
@@ -74,7 +79,10 @@ export function createProjectionController(actions: {
           }
           // A ready event records the Host fact but never independently mounts
           // a window during our start. Cleanup and later starts use this queue.
-          if (!superseded()) await actions.openWallpaper(wallpaper)
+          if (!superseded()) {
+            try { await actions.openWallpaper(wallpaper) }
+            finally { wallpaperOpened = true }
+          }
         } else if (next === 'render' && active !== 'render') {
           result = await actions.send('render.start', {})
           const nextUrl = typeof result.url === 'string' ? result.url : ''
@@ -118,6 +126,7 @@ export function createProjectionController(actions: {
       publish()
       void enqueue(async () => {
         await actions.closeWallpaper()
+        wallpaperOpened = false
         if (active === 'wallpaper') active = null
         publish()
       }).catch(actions.onError)
