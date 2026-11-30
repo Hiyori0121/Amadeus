@@ -42,7 +42,7 @@ function AmadeusApp() {
     closeWallpaper: async () => { await window.amadeus?.closeElectronSlice() },
     onError: error => console.error('[projection]', error),
   }))
-  const { renderActive, wallpaperActive, renderAssetUrl } = useSyncExternalStore(
+  const { renderActive, wallpaperActive, wallpaperStarting, renderAssetUrl } = useSyncExternalStore(
     projections.subscribe, projections.getSnapshot, projections.getSnapshot,
   )
 
@@ -234,7 +234,7 @@ function AmadeusApp() {
       <div className="flex h-full">
         <Sidebar
           page={page} onNavigate={handleNavigate}
-          wallpaperActive={wallpaperActive} onToggleWallpaper={handleToggleWallpaper}
+          wallpaperActive={wallpaperActive} wallpaperStarting={wallpaperStarting} onToggleWallpaper={handleToggleWallpaper}
         />
         <div className="desktop-main-content flex-1 flex flex-col min-w-0">
           {page === 'chat' && <ChatPage send={send} subscribe={subscribe} connected={connected}

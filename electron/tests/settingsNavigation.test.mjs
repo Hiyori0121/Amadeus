@@ -66,14 +66,37 @@ test('a settings row names its source only when it matters and mentions restart 
   assert.deepEqual(startupFieldNotes({ ...field, value: undefined }, null), ['editable in Electron app', 'Value unavailable until backend connects'])
 })
 
-test('the sidebar lists Chat, Wallpaper, VN Player, Plugins and Settings', t => {
+test('the sidebar lists its items and marks Wallpaper as a mode, never as a second current page', t => {
   const previous = globalThis.localStorage
   globalThis.localStorage = { getItem: () => null, setItem() {} }
   t.after(() => { globalThis.localStorage = previous })
   const Sidebar = loadTypeScript(new URL('../src/renderer/components/Sidebar.tsx', import.meta.url), mocks).default
-  const markup = renderToStaticMarkup(React.createElement(Sidebar, { page: 'plugins', onNavigate() {}, wallpaperActive: true, onToggleWallpaper() {} }))
-  const items = [...markup.matchAll(/<button[^>]*class="sidebar-item"[^>]*>.*?<span>([^<]*)<\/span><\/button>/g)].map(match => match[1])
-  assert.deepEqual(items, ['Chat', 'Wallpaper', 'VN Player', 'Plugins', 'Settings'])
-  assert.match(markup, /aria-pressed="true"[^>]*>(?:(?!<\/button>).)*<span>Wallpaper<\/span>/, 'Wallpaper shows that it is running')
-  assert.match(markup, /aria-current="page"[^>]*>(?:(?!<\/button>).)*<span>Plugins<\/span>/)
+  const render = (props = {}) => {
+    const markup = renderToStaticMarkup(React.createElement(Sidebar, {
+      page: 'chat', onNavigate() {}, wallpaperActive: false, wallpaperStarting: false, onToggleWallpaper() {}, ...props,
+    }))
+    return Object.fromEntries(markup.match(/<button[^>]*class="sidebar-item".*?<\/button>/g)
+      .map(button => [button.match(/<span>([^<]*)<\/span>/)[1], button]))
+  }
+  assert.deepEqual(Object.keys(render()), ['Chat', 'Wallpaper', 'VN Player', 'Plugins', 'Settings'])
+  for (const [state, starting] of [['starting', true], ['running', false]]) {
+    const buttons = render({ page: 'plugins', wallpaperActive: true, wallpaperStarting: starting })
+    const highlighted = Object.keys(buttons).filter(label => buttons[label].includes('data-active'))
+    assert.deepEqual(highlighted, ['Plugins'], `only the current page is highlighted while Wallpaper is ${state}`)
+    assert.match(buttons.Plugins, /aria-current="page"/)
+    assert.match(buttons.Wallpaper, new RegExp(`aria-pressed="true"[^>]*data-state="${state}"|data-state="${state}"[^>]*aria-pressed="true"`))
+  }
+  const starting = render({ wallpaperActive: true, wallpaperStarting: true }).Wallpaper
+  assert.match(starting, /class="sidebar-item-status">Starting</, 'a slow first start says it is still starting')
+  assert.match(starting, /title="Starting wallpaper\./)
+  assert.match(render({ wallpaperActive: true }).Wallpaper, /class="sidebar-item-status">Running</, 'running is named, not only colored')
+  const off = render().Wallpaper
+  assert.match(off, /aria-pressed="false"/)
+  assert.doesNotMatch(off, /data-state|sidebar-item-status/)
+  globalThis.localStorage = { getItem: key => key === 'amadeus.sidebar.collapsed' ? '1' : null, setItem() {} }
+  const collapsed = renderToStaticMarkup(React.createElement(Sidebar, {
+    page: 'chat', onNavigate() {}, wallpaperActive: true, wallpaperStarting: false, onToggleWallpaper() {},
+  }))
+  assert.match(collapsed, /title="Wallpaper · Running"[^>]*>(?:(?!<\/button>).)*<span class="sidebar-item-status"><\/span>/,
+    'a collapsed sidebar keeps the dot and names the state in its tooltip')
 })

@@ -389,6 +389,32 @@ b, strong { font-weight: var(--weight-strong); }
   font-weight: var(--weight-strong);
 }
 
+/* A mode's on state: a status mark beside the label, not the page highlight. */
+.sidebar-item { position: relative; }
+.sidebar-item-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: var(--font-small);
+  color: var(--muted);
+}
+.sidebar-item-status::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--success);
+}
+.sidebar-item[data-state='starting'] .sidebar-item-status::before {
+  background: var(--accent);
+  animation: chat-pulse 1.2s ease-in-out infinite;
+}
+.sidebar[data-collapsed] .sidebar-item-status { position: absolute; top: 8px; left: 31px; margin: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-item[data-state='starting'] .sidebar-item-status::before { animation: none; }
+}
+
 .nav-collapse-glyph {
   width: 18px;
   height: 18px;
