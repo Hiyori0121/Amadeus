@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from ctypes import wintypes
 import json
+import sys
+
+import pytest
 
 from wallpaper import windows_desktop_layer as desktop_layer
 
@@ -213,6 +216,88 @@ def test_z_order_reconciliation_preserves_electron_geometry(monkeypatch) -> None
     assert (ok, mode, changed) == (True, "desktop", True)
     assert calls[0][:2] == (42, 88)
     assert geometry == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 EnumWindows callback contract")
+def test_lively_reparented_without_ws_child_anchors_slice_above_its_workerw(monkeypatch) -> None:
+    # Top-level Z-order, top to bottom. Lively 2.x reparents its surface under
+    # the wallpaper WorkerW without WS_CHILD, so GetParent reports no parent.
+    top_levels = [11, 21, 22, 30]
+    classes = {11: "Chrome_WidgetWin_1", 21: "WorkerW", 22: "WorkerW", 30: "Progman",
+               40: "WindowsForms10.Window.0.app.0.test", 42: "Chrome_WidgetWin_1"}
+    children = {22: [40]}
+    calls = []
+
+    class User32:
+        @staticmethod
+        def IsWindow(_hwnd):
+            return True
+
+        @staticmethod
+        def IsWindowVisible(_hwnd):
+            return True
+
+        @staticmethod
+        def FindWindowW(kind, _title):
+            return 30 if kind == "Progman" else 0
+
+        @staticmethod
+        def GetClassNameW(hwnd, buffer, _size):
+            buffer.value = classes.get(int(hwnd or 0), "")
+            return len(buffer.value)
+
+        @staticmethod
+        def GetWindowRect(_hwnd, pointer):
+            pointer._obj.left, pointer._obj.top = 0, 0
+            pointer._obj.right, pointer._obj.bottom = 1920, 1080
+            return True
+
+        @staticmethod
+        def GetWindowThreadProcessId(_hwnd, pointer):
+            pointer._obj.value = 7
+            return 1
+
+        @staticmethod
+        def GetParent(_hwnd):
+            return 0
+
+        @staticmethod
+        def GetAncestor(hwnd, _flags):
+            return 22 if hwnd == 40 else hwnd
+
+        @staticmethod
+        def EnumWindows(callback, _param):
+            for hwnd in top_levels:
+                callback(hwnd, 0)
+            return True
+
+        @staticmethod
+        def EnumChildWindows(parent, callback, _param):
+            for hwnd in children.get(int(parent or 0), []):
+                callback(hwnd, 0)
+            return True
+
+        @staticmethod
+        def GetWindow(hwnd, command):
+            assert command == 3  # GW_HWNDPREV
+            siblings = top_levels if hwnd in top_levels else [40]
+            index = siblings.index(hwnd)
+            return siblings[index - 1] if index else 0
+
+        @staticmethod
+        def SetWindowPos(hwnd, after, *_rest):
+            calls.append((hwnd, after))
+            return True
+
+    monkeypatch.setattr(desktop_layer, "_user32", lambda: User32())
+    monkeypatch.setattr(desktop_layer, "_process_image_name", lambda _pid: "C:/Lively/Lively.Player.WebView2.exe")
+    monkeypatch.setattr(desktop_layer, "_ensure_desktop_owned_window", lambda *_: (True, "unchanged"))
+
+    ok, mode, _changed = desktop_layer._attach_window_to_desktop(42)
+
+    assert (ok, mode) == (True, "above-lively-below-apps")
+    # Insert-after 0 is HWND_TOP, which would raise Slice above every app.
+    assert calls == [(42, 21)]
 
 
 if __name__ == "__main__":
