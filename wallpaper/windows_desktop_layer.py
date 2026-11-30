@@ -46,8 +46,8 @@ def _user32():
     user32.GetClassNameW.restype = ctypes.c_int
     user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.GetWindowRect.restype = wintypes.BOOL
-    user32.GetParent.argtypes = [wintypes.HWND]
-    user32.GetParent.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
     user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
     user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
@@ -159,7 +159,12 @@ def find_lively_wallpaper_target(reference_hwnd: int = 0) -> tuple[int, int]:
             return
         area = max(0, rect.right - rect.left) * max(0, rect.bottom - rect.top)
         overlap = _rect_intersection_area(rect, reference_rect) if has_reference_rect else 0
-        parent = int(user32.GetParent(hwnd) or 0)
+        # Lively may reparent its surface under WorkerW without WS_CHILD, so
+        # GetParent reports 0. The Z-order anchor must be the top-level root:
+        # a child's GW_HWNDPREV of 0 would mean HWND_TOP above every app.
+        GA_ROOT = 2
+        root = int(user32.GetAncestor(hwnd, GA_ROOT) or hwnd_value)
+        parent = root if root != hwnd_value else 0
         parent_class = _window_class(user32, parent) if parent else ""
         if parent_class in {"Progman", "WorkerW"}:
             placement_rank = 2
