@@ -5,8 +5,8 @@ macOS and Linux have separate installation CI. Start with the model-less T1 core
 described in `README.md`; local GPU ASR/TTS remains optional, and Windows ROCm is
 an experimental candidate.
 
-CI pins uv 0.12.8. See [installation profiles](docs/install_profiles.md) for
-tier and build selection and migration from an existing environment.
+See [installation profiles](docs/install_profiles.md) for tier and build
+selection and migration from an existing environment.
 
 Read [ROADMAP.md](ROADMAP.md) before proposing a feature. It distinguishes the
 active product direction, candidates that are not commitments, and features the
@@ -50,6 +50,21 @@ the character pack to validate the supported baseline.
 When adding development tools to a voice/model installation, append `--extra dev`
 to its complete install command. `uv sync --locked --extra dev` selects the core
 development environment and removes optional tiers; it is not an additive install.
+
+After changing dependencies in `pyproject.toml`, relock with the uv version that
+`.github/workflows/` installs (`pip install uv==<version>`), so CI's
+`uv sync --locked` accepts the lock, then check it:
+
+```powershell
+uvx --from uv==0.12.8 uv lock
+uvx --from uv==0.12.8 uv lock --check
+```
+
+Both commands resolve the full lock, so either can take several minutes while uv
+fetches metadata for large optional-tier wheels such as torch. If the lock change
+touches the `extension-authoring` group, also regenerate its export as
+[extension authoring](docs/extension_authoring.md) describes; CI checks it for
+drift.
 
 ## Pull request scope
 
