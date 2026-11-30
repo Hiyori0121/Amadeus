@@ -79,6 +79,48 @@ test('committed Electron catalog and env examples match the canonical JSON', () 
   assert.deepEqual(catalog.catalogGroups, declarations)
 })
 
+test('generator inserts a new group env block after its nearest preceding catalog group', t => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'amadeus-env-order-'))
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }))
+  const write = (relative, content) => {
+    fs.mkdirSync(path.dirname(path.join(fixture, relative)), { recursive: true })
+    fs.writeFileSync(path.join(fixture, relative), content)
+  }
+  const group = (id, title, key, value) => JSON.stringify({
+    id, title: { 'en-US': title, 'zh-CN': `${title}组` }, description: { 'en-US': `${title} settings`, 'zh-CN': `${title}设置` },
+    desktop: false, apply: 'backend_restart',
+    config: { [key]: { type: 'string', title: { 'en-US': `${title} value`, 'zh-CN': `${title}值` }, default: value } },
+  })
+  const script = path.join(fixture, 'electron/scripts/generate-config-catalog.mjs')
+  write('electron/scripts/generate-config-catalog.mjs', fs.readFileSync(new URL('../scripts/generate-config-catalog.mjs', import.meta.url)))
+  write('config/catalog/a/alpha.json', group('alpha', 'Alpha', 'ALPHA_VALUE', 'a'))
+  // beta and bravo are new and chain after alpha; aardvark has no preceding block, so it is appended.
+  write('config/catalog/0/aardvark.json', group('aardvark', 'Aardvark', 'AARDVARK_VALUE', 'z'))
+  write('config/catalog/b/beta.json', group('beta', 'Beta', 'BETA_VALUE', 'b'))
+  write('config/catalog/b/bravo.json', group('bravo', 'Bravo', 'BRAVO_VALUE', 'v'))
+  write('config/catalog/c/gamma.json', group('gamma', 'Gamma', 'GAMMA_VALUE', 'g'))
+  write('server/extensions/profile.json', '[]')
+  write('config/settings.py', '# BEGIN GENERATED CATALOG BINDINGS\n# END GENERATED CATALOG BINDINGS\n')
+  write('.env.example', [
+    '# Hand-written header', 'LOCAL_ONLY=1', '',
+    '# BEGIN GENERATED CONFIG: alpha', '# Alpha', '# ALPHA_VALUE=a', '# END GENERATED CONFIG: alpha', '',
+    '# BEGIN GENERATED CONFIG: gamma', '# Gamma', '# GAMMA_VALUE=g', '# END GENERATED CONFIG: gamma', '',
+    '# Hand-written trailer', '',
+  ].join('\n'))
+
+  execFileSync(process.execPath, [script], { stdio: 'pipe' })
+  assert.equal(fs.readFileSync(path.join(fixture, '.env.example'), 'utf8'), [
+    '# Hand-written header', 'LOCAL_ONLY=1', '',
+    '# BEGIN GENERATED CONFIG: alpha', '# Alpha', '# ALPHA_VALUE=a', '# END GENERATED CONFIG: alpha', '',
+    '# BEGIN GENERATED CONFIG: beta', '# Beta', '# BETA_VALUE=b', '# END GENERATED CONFIG: beta', '',
+    '# BEGIN GENERATED CONFIG: bravo', '# Bravo', '# BRAVO_VALUE=v', '# END GENERATED CONFIG: bravo', '',
+    '# BEGIN GENERATED CONFIG: gamma', '# Gamma', '# GAMMA_VALUE=g', '# END GENERATED CONFIG: gamma', '',
+    '# Hand-written trailer', '',
+    '# BEGIN GENERATED CONFIG: aardvark', '# Aardvark', '# AARDVARK_VALUE=z', '# END GENERATED CONFIG: aardvark', '',
+  ].join('\n'))
+  execFileSync(process.execPath, [script, '--check'], { stdio: 'pipe' })
+})
+
 test('offline fields, translations and desktop persistence consume every declared Fish field', t => {
   const settings = store(t)
   const offline = catalog.catalogConfiguration(definition.id)

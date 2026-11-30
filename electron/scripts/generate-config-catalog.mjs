@@ -204,7 +204,15 @@ env = env.replace(block, (_, id) => {
   const group = groups.find(group => group.id === id)
   return group ? renderGroup(group) : ''
 })
-for (const group of groups) if (!seen.has(group.id)) env += `\n${renderGroup(group)}`
+// A new group lands after the nearest preceding catalog group's block; existing blocks never move.
+for (const [index, group] of groups.entries()) {
+  if (seen.has(group.id)) continue
+  const anchor = groups.slice(0, index).findLast(previous => seen.has(previous.id))
+  const match = anchor && [...env.matchAll(block)].find(([, id]) => id === anchor.id)
+  const at = match ? match.index + match[0].length : env.length
+  env = `${env.slice(0, at)}\n${renderGroup(group)}${env.slice(at)}`
+  seen.add(group.id)
+}
 // Keep the public Python facade statically visible without handwritten bindings.
 const bindings = groups.flatMap(group => Object.entries(group.config))
   .filter(([, field]) => (field.scope ?? 'backend') === 'backend' && !field.computed_default)
