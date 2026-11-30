@@ -547,6 +547,9 @@ async function launchBackend(): Promise<void> {
     console.log(`[electron] backend exited with code ${code}`)
     if (pythonProcess === proc) pythonProcess = null
     backendOwned = false
+    // Host-owned projections end with this process, which can no longer
+    // report its own wallpaper.exited; the console must hear it from here.
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('backend.exited')
     void windowsWallpaper?.stop().catch(error => console.error('[windows-wallpaper] backend exit cleanup:', error))
   })
   await waitForBackendReady(120_000, proc)

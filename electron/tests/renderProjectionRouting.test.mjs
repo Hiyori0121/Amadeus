@@ -345,6 +345,41 @@ test('a failed Wallpaper start leaves neither a running nor a starting mark', as
   assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' })
 })
 
+// Runs the production App effect that feeds Host wallpaper lifecycle events to the controller.
+function mountAppWallpaperLifecycle(projections) {
+  const file = '../src/renderer/App.tsx'
+  const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8')
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
+  let effect
+  const visit = node => {
+    if (ts.isCallExpression(node) && node.expression.getText(ast) === 'useEffect' && node.arguments[0].getText(ast).includes("'wallpaper.exited'")) effect = node.arguments[0].getText(ast)
+    ts.forEachChild(node, visit)
+  }
+  visit(ast)
+  assert.ok(effect, 'App subscribes to wallpaper lifecycle events')
+  const events = {}, electron = {}
+  const subscribe = (method, listener) => { events[method] = listener; return () => { delete events[method] } }
+  const window = { amadeus: { onBackendExited: listener => { electron.backendExited = listener; return () => { delete electron.backendExited } } } }
+  const compiled = ts.transpileModule(`return (${effect})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const unmount = new Function('desktopProjection', 'subscribe', 'projections', 'window', compiled)(false, subscribe, projections, window)()
+  return { events, electron, unmount }
+}
+
+test('a backend restart clears the Wallpaper running mark even though its socket never delivers wallpaper.exited', async () => {
+  const app = desktop()
+  const lifecycle = mountAppWallpaperLifecycle(app)
+  await app.toggle('wallpaper')
+  assert.deepEqual([app.state().wallpaperActive, app.state().wallpaperStarting], [true, false])
+  lifecycle.electron.backendExited(); await flush()
+  assert.deepEqual(app.state(), { renderActive: false, wallpaperActive: false, wallpaperStarting: false, renderAssetUrl: '' })
+  assert.equal(app.native(), false, 'the orphaned desktop surface is closed')
+  await app.toggle('wallpaper')
+  assert.equal(app.state().wallpaperActive, true, 'the next click starts Wallpaper on the new backend')
+  assert.deepEqual(app.calls.filter(call => call === 'wallpaper.start').length, 2)
+  lifecycle.unmount()
+  assert.deepEqual([Object.keys(lifecycle.events), Object.keys(lifecycle.electron)], [[], []])
+})
+
 // Evaluates the named App props of a component from the production JSX against a projection snapshot.
 function appProjectionProps(component, state, names = Object.keys(state)) {
   const file = '../src/renderer/App.tsx'

@@ -105,7 +105,10 @@ function AmadeusApp() {
     if (desktopProjection) return
     const unsubReady = subscribe('wallpaper.ready', projections.ready)
     const unsubExited = subscribe('wallpaper.exited', projections.exited)
-    return () => { unsubReady(); unsubExited() }
+    // A backend restart or crash ends the Host's wallpaper, but the closing
+    // socket never carries its wallpaper.exited; Electron reports the exit.
+    const unsubBackendExited = window.amadeus?.onBackendExited(projections.exited)
+    return () => { unsubReady(); unsubExited(); unsubBackendExited?.() }
   }, [desktopProjection, subscribe, projections])
 
   const autoStartWallpaper = searchParams.get('wallpaper') === '1'
