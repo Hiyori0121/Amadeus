@@ -7,12 +7,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_DIR = ROOT / "tests"
+_OUTPUT_LOCK = threading.Lock()
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -197,7 +200,6 @@ def _run_suite(
     collected: int,
     basetemp_root: Path,
 ) -> SuiteResult:
-    print(f"=== {path.name} ===", flush=True)
     start = time.perf_counter()
     proc = subprocess.run(
         [
@@ -221,10 +223,14 @@ def _run_suite(
     )
     elapsed = time.perf_counter() - start
 
-    if proc.stdout:
-        print(proc.stdout, end="")
-    if proc.stderr:
-        print(proc.stderr, end="", file=sys.stderr)
+    # Suites may finish concurrently under --jobs; print each one's output as
+    # a single block so logs from different suites never interleave.
+    with _OUTPUT_LOCK:
+        print(f"=== {path.name} ===", flush=True)
+        if proc.stdout:
+            print(proc.stdout, end="", flush=True)
+        if proc.stderr:
+            print(proc.stderr, end="", file=sys.stderr, flush=True)
 
     return SuiteResult(
         name=path.name,
@@ -274,9 +280,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run isolated per-file Python suites.")
     parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("--shard-index", type=int, default=0, help="Zero-based shard index.")
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        help="Number of suites to run at once; each still runs in its own process.",
+    )
     args = parser.parse_args(argv)
     if args.shard_count < 1 or not 0 <= args.shard_index < args.shard_count:
         parser.error("require shard-count >= 1 and 0 <= shard-index < shard-count")
+    if args.jobs < 1:
+        parser.error("require jobs >= 1")
 
     suites = sorted(TEST_DIR.glob("test_*.py"))
     if not suites:
@@ -305,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(
         f"[run_tests] shard {args.shard_index + 1}/{args.shard_count}: "
-        f"{len(suites)} suites",
+        f"{len(suites)} suites, {args.jobs} at a time",
         flush=True,
     )
     # A fixed repository-local --basetemp made the next full run ask pytest to
@@ -314,15 +328,19 @@ def main(argv: list[str] | None = None) -> int:
     # executed.  Every invocation now owns a fresh OS-temp namespace; cleanup
     # is best-effort because stale diagnostic files must not falsify results.
     basetemp_root = _create_basetemp_root()
+
+    def run(path: Path) -> SuiteResult:
+        return _run_suite(
+            path,
+            collected=len(collection.get(path.relative_to(ROOT).as_posix(), [])),
+            basetemp_root=basetemp_root,
+        )
+
     try:
-        results = [
-            _run_suite(
-                path,
-                collected=len(collection.get(path.relative_to(ROOT).as_posix(), [])),
-                basetemp_root=basetemp_root,
-            )
-            for path in suites
-        ]
+        # Each worker thread only waits on its suite's own pytest process.
+        # map() yields results in file order, whatever order suites finish in.
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            results = list(pool.map(run, suites))
     finally:
         shutil.rmtree(basetemp_root, ignore_errors=True)
     _print_summary(results)
