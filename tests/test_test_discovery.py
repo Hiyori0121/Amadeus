@@ -184,3 +184,32 @@ def test_invalid_shard_arguments_fail(count, index):
 
 def test_empty_shard_fails(runner_suites):
     assert run_tests.main(["--shard-count", "8", "--shard-index", "7"]) == 1
+
+
+def test_jobs_runs_every_suite_once_and_reports_in_file_order(
+    runner_suites, capsys
+):
+    paths, _, executed = runner_suites
+    assert run_tests.main(["--jobs", "3"]) == 0
+    assert sorted(executed) == paths
+    summary = capsys.readouterr().out.split("=== test summary ===", 1)[1]
+    positions = [summary.index(path.name) for path in paths]
+    assert positions == sorted(positions)
+
+
+def test_jobs_propagates_suite_failure(monkeypatch, runner_suites):
+    paths, _, _ = runner_suites
+    failing = paths[4].name
+    monkeypatch.setattr(
+        run_tests, "_run_suite",
+        lambda path, **kwargs: SuiteResult(
+            path.name, 1, kwargs["collected"], 0.01, int(path.name == failing)
+        ),
+    )
+    assert run_tests.main(["--jobs", "4"]) == 1
+
+
+def test_invalid_jobs_fails():
+    with pytest.raises(SystemExit) as error:
+        run_tests.main(["--jobs", "0"])
+    assert error.value.code == 2
