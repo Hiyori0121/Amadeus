@@ -83,6 +83,19 @@ def _capture_prompts(character_id: str = "kurisu", override: str = "", startup_f
         # Windows creates a private socketpair for the event loop. Initialize
         # it before denying connections; all production I/O remains guarded.
         runner.get_loop()
+        if character_id == "mira":
+            # Name-only custom characters now come from the user-data directory.
+            # Keep the original fixture bytes and every captured output intact.
+            # Create it before os.environ is replaced: the synthetic environment
+            # has no TEMP/TMP, so tempfile would fall back to the working
+            # directory (the repository root), where concurrent pytest runs
+            # collecting the root trip over it when it disappears.
+            from tempfile import TemporaryDirectory
+            fixture_directory = Path(stack.enter_context(TemporaryDirectory()))
+            (fixture_directory / "mira.toml").write_bytes(
+                (ROOT / "tests/fixtures/mira_character.toml").read_bytes())
+            settings_reader = environment.EnvironmentReader(capture_env | {
+                "AMADEUS_CHARACTER_DIR": str(fixture_directory)})
         stack.enter_context(patch.dict(
             "os.environ", _capture_process_environment(capture_env), clear=True))
         stack.enter_context(patch.object(environment, "load_project_environment",
@@ -93,18 +106,6 @@ def _capture_prompts(character_id: str = "kurisu", override: str = "", startup_f
         stack.enter_context(patch("socket.create_connection", forbidden_io))
         stack.enter_context(patch("subprocess.Popen", forbidden_io))
         stack.enter_context(patch("platform.system", return_value="Windows"))
-
-        if character_id == "mira":
-            # Name-only custom characters now come from the user-data directory.
-            # Keep the original fixture bytes and every captured output intact.
-            from tempfile import TemporaryDirectory
-            fixture_directory = Path(stack.enter_context(TemporaryDirectory()))
-            (fixture_directory / "mira.toml").write_bytes(
-                (ROOT / "tests/fixtures/mira_character.toml").read_bytes())
-            settings_reader = environment.EnvironmentReader(capture_env | {
-                "AMADEUS_CHARACTER_DIR": str(fixture_directory)})
-            stack.enter_context(patch.object(environment, "load_project_environment",
-                return_value=settings_reader))
 
         from config import settings
         from llm import prompts
