@@ -528,6 +528,21 @@ export const catalogGroups: CatalogGroup[] = [
         },
         "example_active": true,
         "default": 1.5
+      },
+      "RENDER_POSE_FADE_MS": {
+        "type": "integer",
+        "title": {
+          "en-US": "Pose-release cross-fade",
+          "zh-CN": "姿势释放淡入淡出"
+        },
+        "min": 0,
+        "max": 2000,
+        "step": 50,
+        "description": {
+          "en-US": "0–2000 ms. Fades out the previous pose on release. Transition frames registered for that pair of poses play first. Set to 0 to disable the fade. Restart the backend and reopen the render surface to apply.",
+          "zh-CN": "姿势退场时淡出上一画面，范围 0–2000 毫秒。已为这对起止姿势登记的过渡帧优先播放。设为 0 可关闭淡化。重启后端并重新打开渲染画面后生效。"
+        },
+        "default": 200
       }
     },
     "apply": "backend_restart"
@@ -712,7 +727,7 @@ export const catalogGroups: CatalogGroup[] = [
           "en-US": "Effort",
           "zh-CN": "推理强度"
         },
-        "default": "medium",
+        "default": "low",
         "options": [
           "low",
           "medium",
@@ -875,6 +890,10 @@ export const catalogGroups: CatalogGroup[] = [
         "title": {
           "en-US": "Role reply temperature",
           "zh-CN": "角色回复温度"
+        },
+        "description": {
+          "en-US": "Has no effect on the OpenAI and Anthropic providers, which send no sampling parameters.",
+          "zh-CN": "对 OpenAI 和 Anthropic provider 无效，它们不发送采样参数。"
         },
         "default": 0.7,
         "min": 0,

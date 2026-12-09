@@ -49,6 +49,11 @@ SYNTHETIC_ENV = {
 }
 
 
+def _capture_process_environment(capture_env: dict[str, str]) -> dict[str, str]:
+    platform_env = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if "SYSTEMROOT" in os.environ else {}
+    return capture_env | platform_env
+
+
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
@@ -78,11 +83,8 @@ def _capture_prompts(character_id: str = "kurisu", override: str = "", startup_f
         # Windows creates a private socketpair for the event loop. Initialize
         # it before denying connections; all production I/O remains guarded.
         runner.get_loop()
-        # SYSTEMROOT is OS process state, not configuration: without it,
-        # OpenSSL 3.5 on Windows cannot seed its RNG and every SSLContext fails.
-        # Keep only it; the shared child allowlist would leak real user paths.
-        platform_env = {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if "SYSTEMROOT" in os.environ else {}
-        stack.enter_context(patch.dict("os.environ", capture_env | platform_env, clear=True))
+        stack.enter_context(patch.dict(
+            "os.environ", _capture_process_environment(capture_env), clear=True))
         stack.enter_context(patch.object(environment, "load_project_environment",
                                         return_value=settings_reader))
         stack.enter_context(patch.dict(sys.modules, {"tts.pipeline": language}))
@@ -421,6 +423,16 @@ def _isolated_capture(character_id: str = "kurisu", override: str = "", *, inclu
 @pytest.fixture(scope="module")
 def captured_prompts():
     return _isolated_capture()
+
+
+def test_capture_process_environment_keeps_systemroot_without_other_host_variables(monkeypatch):
+    monkeypatch.setenv("SYSTEMROOT", "C:/snapshot-windows")
+    monkeypatch.setenv("AMADEUS_SNAPSHOT_HOST_ONLY", "host-only")
+    environment = _capture_process_environment({"AMADEUS_SNAPSHOT_SETTING": "synthetic"})
+    with patch.dict("os.environ", environment, clear=True):
+        assert os.environ["SYSTEMROOT"] == "C:/snapshot-windows"
+        assert os.environ["AMADEUS_SNAPSHOT_SETTING"] == "synthetic"
+        assert "AMADEUS_SNAPSHOT_HOST_ONLY" not in os.environ
 
 
 def test_character_prompts_match_recorded_utf8_bytes(captured_prompts):
